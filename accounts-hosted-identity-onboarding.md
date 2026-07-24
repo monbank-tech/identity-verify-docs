@@ -62,7 +62,7 @@ O usuário ainda não possui conta nesse momento. Portanto, as rotas deste fluxo
 ### Endpoint
 
 ```http
-POST /api/v1/accounts/request/identity-verification/journeys
+POST /v1/accounts/request/identity-verification/journeys
 ```
 
 ### Headers
@@ -202,7 +202,7 @@ O `onSuccess` do SDK informa que a experiência de captura terminou. A decisão 
 ### Endpoint
 
 ```http
-GET /api/v1/accounts/request/identity-verification/journeys/{journey_id}/status
+GET /v1/accounts/request/identity-verification/journeys/{journey_id}/status
 ```
 
 ### Headers
@@ -328,7 +328,7 @@ Após aprovação, envie o formulário como `multipart/form-data`.
 
 ```bash
 curl --request POST \
-  'https://accounts.example.com/api/v1/accounts/request' \
+  'https://accounts.example.com/v1/accounts/request' \
   --header 'Origin: https://app.exemplo.com' \
   --header 'Accept: application/json' \
   --header 'X-Idempotency-Key: account-request-proposal_1234567891' \
@@ -411,4 +411,3 @@ Não mostrar mensagens técnicas, payloads do provider ou detalhes de assinatura
 - [ ] Remover o envio de `selfie_file`.
 - [ ] Tratar expiração, cancelamento, rejeição, timeout e rate limit.
 - [ ] Validar o fluxo completo em homologação.
-
