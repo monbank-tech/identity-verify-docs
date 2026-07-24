@@ -4,9 +4,22 @@
 
 Este documento orienta a integração de sistemas parceiros com a jornada hospedada de verificação de identidade da Monetarie.
 
-A jornada permite que o parceiro redirecione o usuário para uma página segura da Monetarie, onde serão realizadas a captura facial e a prova de vida. Ao final, o usuário retorna ao sistema do parceiro.
+A jornada pode ser aberta por redirecionamento ou em um modal incorporado ao formulário por meio do SDK Web Monetarie.
 
 O parceiro não precisa integrar diretamente com o provedor biométrico nem implementar captura por câmera.
+
+### Escopo disponível
+
+A jornada disponibilizada atualmente realiza captura facial e validação de liveness. O resultado informa se a captura foi processada e se a prova de vida foi aprovada pelo provedor configurado para o cliente.
+
+Nesta versão, a jornada não realiza:
+
+- captura de RG, CIN, CNH ou outro documento de identidade;
+- OCR ou extração de dados de documentos;
+- documentoscopia;
+- comparação entre a selfie e a fotografia de um documento (FaceMatch).
+
+Essas funcionalidades poderão ser incorporadas futuramente ao mesmo contrato de jornada. Até que sejam disponibilizadas formalmente, o parceiro não deve enviar imagens de documentos em `metadata`, `subject` ou qualquer outro campo da API.
 
 Ambientes:
 
@@ -26,7 +39,7 @@ Usuário inicia uma proposta no sistema do parceiro
   -> Backend do parceiro cria uma jornada na Monetarie
   -> Monetarie retorna uma verification_url temporária
   -> Sistema do parceiro redireciona o usuário para a verification_url
-  -> Usuário realiza a verificação facial na Monetarie
+  -> Usuário realiza a captura facial e a prova de vida na Monetarie
   -> Monetarie redireciona o usuário para o sistema do parceiro
   -> Backend do parceiro consulta o resultado definitivo
 ```
@@ -183,7 +196,112 @@ Após receber a resposta, redirecione o navegador:
 window.location.assign(response.data.verification_url);
 ```
 
-Não tente abrir a jornada em `iframe`. O fluxo recomendado é redirecionar a página principal do navegador.
+O redirecionamento continua disponível. Para manter o usuário na página, utilize somente o SDK oficial descrito abaixo; não crie um `iframe` manualmente.
+
+### Modal incorporado com o SDK Web
+
+Inclua o SDK na página do parceiro:
+
+```html
+<script src="https://verify.monetarie.com/sdk/v1/monetarie-identity.js"></script>
+```
+
+Depois que o backend do parceiro devolver `verification_url`, abra a jornada:
+
+```javascript
+const verification = MonetarieIdentity.create({
+  verificationUrl: response.data.verification_url,
+  autoStart: true,
+  subject: {
+    document: form.document.replace(/\D/g, ''),
+    name: form.name,
+  },
+  appearance: {
+    width: '520px',
+    height: '760px',
+    borderRadius: '8px',
+    overlayColor: 'rgba(9, 18, 15, 0.82)',
+    closeButtonColor: '#173f35',
+    zIndex: 2147483647,
+  },
+  showCloseButton: true,
+  closeOnBackdrop: false,
+
+  onReady() {
+    console.log('Verificação pronta');
+  },
+
+  onProgress(result) {
+    console.log('Processando', result);
+  },
+
+  onStatus(result) {
+    console.log('Status atual da jornada', result.status);
+  },
+
+  onSuccess(result) {
+    console.log(result.verificationSessionId);
+    atualizarStatusDaProposta('verificação concluída');
+  },
+
+  onFailure(result) {
+    atualizarStatusDaProposta('verificação não aprovada');
+  },
+
+  onCancel() {
+    atualizarStatusDaProposta('verificação cancelada');
+  },
+
+  onError(error) {
+    console.error(error.message);
+  },
+});
+
+verification.open();
+```
+
+Com `autoStart: true`, a câmera é aberta assim que a jornada e a origem do parceiro são validadas. `subject.document` e `subject.name` são obrigatórios nesse modo e são enviados ao iframe somente por `postMessage`, sem parâmetros de URL. Omita `autoStart` para manter a confirmação manual dentro da jornada.
+
+O SDK cria um modal com iframe, solicita permissão para câmera e fecha automaticamente após conclusão, reprovação ou cancelamento. Para controlar o fechamento manualmente, informe `autoClose: false` e chame `verification.close()`.
+
+O botão `×` fecha somente o modal e não cancela a jornada. Assim, o usuário pode fechar a verificação para revisar o formulário e abrir novamente a mesma `verification_url`, desde que a jornada ainda esteja válida. Para cancelar definitivamente, use o botão **Cancelar** exibido na jornada ou chame `verification.cancel()` explicitamente.
+
+Quando a jornada estiver incorporada, **Voltar para o formulário** fecha o modal sem navegar o iframe para a URL de retorno. No fluxo hospedado sem SDK, o mesmo link continua redirecionando o navegador para a URL configurada.
+
+O modal usa por padrão um formato vertical de `520 × 760 px`, limitado ao espaço disponível. O objeto `appearance` permite ajustar largura, altura, raio, overlay, botão de fechar e `z-index`. Em telas de até `600 px`, a experiência permanece fullscreen para preservar espaço, instruções e enquadramento da câmera. `showCloseButton: false` oculta o botão de fechar, enquanto `closeOnBackdrop: true` permite fechar ao clicar fora do modal; nenhuma dessas ações cancela a jornada.
+
+Callbacks disponíveis:
+
+| Callback | Quando ocorre |
+| --- | --- |
+| `onOpen` | Modal inserido na página. |
+| `onReady` | Jornada carregada e origem validada. |
+| `onStatus` | Estado atual recebido ao abrir a jornada e em cada atualização. |
+| `onCameraOpened` | Captura facial iniciada. |
+| `onProgress` | Verificação enviada para processamento. |
+| `onSuccess` | Resultado normalizado como aprovado. |
+| `onFailure` | Resultado final diferente de aprovado. |
+| `onCancel` | Jornada cancelada. |
+| `onExpired` | Jornada expirada. |
+| `onError` | Falha de configuração, câmera ou comunicação. |
+| `onEvent` | Recebe todos os eventos para telemetria não sensível. |
+
+Ao abrir ou reabrir o modal, o SDK consulta novamente a jornada e chama `onStatus` com os campos `journeyId`, `verificationSessionId`, `status` e `livenessStatus`. Se a jornada já estiver concluída, rejeitada, cancelada ou expirada, o callback específico correspondente também será chamado.
+
+A origem da página que incorpora o SDK deve estar cadastrada em `allowed_return_urls`. O SDK valida `origin` e a janela remetente em todas as mensagens. O navegador nunca recebe `client_secret`, API Key do provider ou token server-to-server.
+
+O callback melhora a experiência, mas não é fonte definitiva para aprovação. O backend deve confirmar `verificationSessionId` pela consulta autenticada ou pelo webhook.
+
+Para câmera em iframe, a página do parceiro não pode bloquear a funcionalidade por `Permissions-Policy`. Caso defina esse header, autorize o domínio Monetarie conforme sua política de segurança.
+
+O domínio `verify.monetarie.com` também precisa ser publicado sem `X-Frame-Options: SAMEORIGIN` e com uma política `frame-ancestors` compatível. Essa configuração pertence à CDN/proxy do ambiente e deve ser validada em cada publicação.
+
+Se o parceiro utilizar CSP, deve autorizar pelo menos:
+
+```text
+script-src https://verify.monetarie.com
+frame-src https://verify.monetarie.com
+```
 
 ---
 
@@ -299,13 +417,15 @@ Status possíveis:
 | Status | Significado | Ação sugerida |
 | --- | --- | --- |
 | `pending` | Processamento ainda não concluído. | Consultar novamente após alguns segundos. |
-| `approved` | Verificação aprovada. | Prosseguir conforme a regra do produto. |
-| `rejected` | Verificação reprovada. | Interromper ou direcionar para análise. |
+| `approved` | Captura facial processada e liveness aprovado. | Prosseguir conforme a regra do produto. |
+| `rejected` | Liveness não aprovado pelo provedor. | Interromper ou direcionar para análise. |
 | `failed` | Erro durante o processamento. | Permitir nova tentativa conforme a regra do produto. |
 | `cancelled` | Verificação cancelada. | Reiniciar o fluxo, se aplicável. |
 | `expired` | Verificação expirada. | Criar uma nova jornada. |
 
 O parceiro deve aplicar sua própria regra de negócio usando o status confirmado pelo backend.
+
+O status `approved` não representa, nesta versão, conferência de dados cadastrais, autenticidade documental ou comparação da selfie com a fotografia de um documento.
 
 ---
 
@@ -318,6 +438,8 @@ Evento de conclusão:
 ```text
 identity.verification.completed
 ```
+
+O nome do evento indica que o processamento terminou. Ele também é enviado quando o resultado final é `rejected` ou `failed`; portanto, o consumidor deve sempre avaliar `data.status`.
 
 Exemplo de payload:
 
@@ -345,6 +467,32 @@ Recomendações para o receptor:
 - consultar a API quando precisar confirmar o estado mais recente.
 
 O webhook complementa a consulta server-to-server. Ele não substitui a página de retorno do usuário.
+
+### Evidência da captura Nextcode
+
+Quando contratado e habilitado para o webhook, o evento de conclusão da Nextcode inclui a captura utilizada na validação:
+
+```json
+{
+  "event": "identity.verification.completed",
+  "data": {
+    "verification_session_id": "019f4000-1111-7222-8333-aaaaaaaaaaaa",
+    "provider": "nextcode",
+    "status": "approved",
+    "liveness_status": "approved",
+    "capture": {
+      "content": "data:image/png;base64,...",
+      "mime_type": "image/png",
+      "size": 842556,
+      "sha256": "29d3bd8aa473ef7fb29981fe6f0b519b09479b10b99e00c2abad0492429f1fbf"
+    }
+  }
+}
+```
+
+A evidência é opcional e está disponível inicialmente apenas para Nextcode. O parceiro deve validar a assinatura antes de processá-la, conferir `sha256`, evitar logs do campo `content` e aplicar sua própria política de acesso, consentimento e retenção. A Monetarie mantém a captura criptografada somente durante a janela de entrega e retries, apagando-a após sucesso, falha definitiva ou expiração.
+
+Essa evidência corresponde à captura facial utilizada no liveness. Ela não é uma imagem de documento e não representa resultado de FaceMatch.
 
 ---
 
@@ -462,6 +610,8 @@ Não envie em `metadata`:
 - segredo;
 - chave de API;
 - dados bancários ou financeiros sensíveis.
+- imagem ou Base64 de documento;
+- imagem ou Base64 de selfie.
 
 Exemplo recomendado:
 
@@ -485,6 +635,7 @@ Exemplo recomendado:
 - [ ] Implementar a página de retorno do usuário.
 - [ ] Confirmar o resultado pelo backend.
 - [ ] Tratar todos os status finais.
+- [ ] Considerar que a aprovação atual confirma liveness, não FaceMatch ou documentoscopia.
 - [ ] Validar webhook, caso utilizado.
 - [ ] Não registrar dados sensíveis em logs.
 - [ ] Validar o fluxo de aprovação.
@@ -513,4 +664,3 @@ Nunca envie ao suporte por canais não seguros:
 - payload de captura;
 - tokens temporários;
 - chaves ou credenciais.
-
